@@ -44,6 +44,70 @@ public final class SnowEvents {
         SnowNetwork.syncAll(level, pos, amount);
     }
 
+    // The upper piece owns the weather timer. Keep separate storage for rendering
+    // and for breaking either block without deleting snow from the other one.
+    private static int steepPart(BlockState state) {
+        ResourceLocation id = ForgeRegistries.BLOCKS.getKey(state.getBlock());
+        if (id == null || !RoofIds.matches(id.getNamespace(), id.getPath())) return 0;
+        String path = id.getPath();
+        if (path.endsWith("_upper_steep_roof")) return 2;
+        return path.endsWith("_steep_roof") ? 1 : 0;
+    }
+
+    private static boolean aligned(BlockState base, BlockState top) {
+        // Corner shapes may differ depending on neighbours at each height.
+        int matched = 0;
+        for (var prop : base.getProperties()) {
+            String name = prop.getName();
+            if (!name.equals("facing") && !name.equals("half")) continue;
+            if (!top.getProperties().contains(prop) || base.getValue(prop) != top.getValue(prop)) return false;
+            matched++;
+        }
+        return matched == 2;
+    }
+
+    private static BlockPos snowOwner(ServerLevel level, BlockPos pos) {
+        BlockState base = level.getBlockState(pos);
+        if (steepPart(base) != 1) return pos;
+        BlockPos above = pos.above();
+        BlockState top = level.getBlockState(above);
+        return steepPart(top) == 2 && aligned(base, top) ? above : pos;
+    }
+
+    private static BlockPos pairedBase(ServerLevel level, BlockPos pos, BlockState top) {
+        if (steepPart(top) != 2) return null;
+        BlockPos below = pos.below();
+        BlockState base = level.getBlockState(below);
+        return steepPart(base) == 1 && aligned(base, top) ? below : null;
+    }
+
+    private static boolean tickRoof(ServerLevel level, BlockPos pos) {
+        BlockState state = level.getBlockState(pos);
+        if (!isRoof(state)) return false;
+        int part = steepPart(state);
+        if (part == 0) return true;
+        if (part == 1) {
+            if (snowOwner(level, pos) == pos) return true;
+            Map<Long, Long> timers = SNOW_STARTS.get(level);
+            if (timers != null) timers.remove(pos.asLong());
+            return false;
+        }
+        BlockPos base = pairedBase(level, pos, state);
+        if (base != null && exposed(level, pos)) {
+            // Repair existing roofs even when the top has already reached stage 8.
+            SnowStorage data = SnowStorage.get(level);
+            int upper = data.get(pos), lower = data.get(base);
+            if (upper != lower) update(level, upper > lower ? base : pos.immutable(), Math.max(upper, lower));
+        }
+        return true;
+    }
+
+    private static void updateRoof(ServerLevel level, BlockPos pos, int amount) {
+        update(level, pos, amount);
+        BlockPos base = pairedBase(level, pos, level.getBlockState(pos));
+        if (base != null) update(level, base, amount);
+    }
+
     private static boolean exposed(ServerLevel level, BlockPos pos) {
         return level.getBlockState(pos.above()).isAir() && level.canSeeSky(pos.above());
     }
@@ -70,15 +134,15 @@ public final class SnowEvents {
             return;
         }
         if (!(event.getLevel() instanceof ServerLevel level)) return;
-        BlockPos pos = event.getPos();
+        BlockPos pos = snowOwner(level, event.getPos());
         int current = SnowStorage.get(level).get(pos);
         if (apply && current < 8) {
-            update(level, pos, current + 1);
+            updateRoof(level, pos, current + 1);
             if (!event.getEntity().getAbilities().instabuild) held.shrink(1);
             // The next snowfall can continue from the new current stage.
             SNOW_STARTS.computeIfAbsent(level, unused -> new HashMap<>()).remove(pos.asLong());
         } else if (remove && current > 0) {
-            update(level, pos, 0);
+            updateRoof(level, pos, 0);
             SNOW_STARTS.computeIfAbsent(level, unused -> new HashMap<>()).remove(pos.asLong());
             int balls = 2 + level.random.nextInt(5);
             Block.popResource(level, pos, new ItemStack(Items.SNOWBALL, balls));
@@ -127,7 +191,7 @@ public final class SnowEvents {
                     for (int dy = -16; dy <= 20; dy++) {
                         int y = center.getY() + dy;
                         pos.set(x, y, z);
-                        if (!level.hasChunkAt(pos) || !isRoof(level.getBlockState(pos))) continue;
+                        if (!level.hasChunkAt(pos) || !tickRoof(level, pos)) continue;
                         BlockPos roofPos = pos.immutable();
                         long key = roofPos.asLong();
                         int current = storage.get(roofPos);
@@ -137,7 +201,7 @@ public final class SnowEvents {
                             long started = starts.computeIfAbsent(key, unused -> now);
                             // Preserve manual layers as the initial stage.
                             int stage = Math.max(current, Math.min(8, (int) ((now - started) * 8 / duration)));
-                            if (stage != current) update(level, roofPos, stage);
+                            if (stage != current) updateRoof(level, roofPos, stage);
                         } else {
                             starts.remove(key);
                             // Warm weather gradually reduces the visible snow stages
@@ -147,7 +211,7 @@ public final class SnowEvents {
                             // is allowed to clear the last layer to stage 0.
                             if (current > 1 && !level.getBiome(roofPos).value().coldEnoughToSnow(roofPos)
                                     && exposed(level, roofPos) && level.random.nextInt(8) == 0) {
-                                update(level, roofPos, Math.max(1, current - 1));
+                                updateRoof(level, roofPos, Math.max(1, current - 1));
                                 // Subtle melting droplets, emitted only when a stage
                                 // actually melts rather than continuously each tick.
                                 level.sendParticles(ParticleTypes.FALLING_WATER,
