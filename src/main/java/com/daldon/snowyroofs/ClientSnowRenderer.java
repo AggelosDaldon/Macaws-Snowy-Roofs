@@ -68,7 +68,7 @@ public final class ClientSnowRenderer {
     public static void onModelBake(ModelEvent.ModifyBakingResult event) {
         for (Map.Entry<ResourceLocation, BakedModel> entry : event.getModels().entrySet()) {
             ResourceLocation key = entry.getKey();
-            if (key.getNamespace().equals("mcwroofs") && key.getPath().contains("roof")
+            if (RoofIds.matches(key.getNamespace(), key.getPath())
                     && !key.getPath().endsWith("inventory")) {
                 entry.setValue(new SnowyRoofModel(entry.getValue(), key.getPath().contains("attic_roof"), key.getPath().contains("steep_roof"), key.getPath().contains("top_roof")));
             }

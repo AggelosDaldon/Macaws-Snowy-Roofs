@@ -34,7 +34,7 @@ public final class SnowEvents {
 
     public static boolean isRoof(BlockState state) {
         ResourceLocation id = ForgeRegistries.BLOCKS.getKey(state.getBlock());
-        return id != null && "mcwroofs".equals(id.getNamespace()) && id.getPath().contains("roof");
+        return id != null && RoofIds.matches(id.getNamespace(), id.getPath());
     }
 
     private static void update(ServerLevel level, BlockPos pos, int amount) {
