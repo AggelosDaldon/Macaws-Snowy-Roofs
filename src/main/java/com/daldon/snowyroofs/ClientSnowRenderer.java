@@ -62,6 +62,7 @@ public final class ClientSnowRenderer {
         event.register(new ResourceLocation(SnowyRoofs.MOD_ID, "block/side_soft_anchor"));
         event.register(new ResourceLocation(SnowyRoofs.MOD_ID, "block/attic_glass_snow_anchor"));
         event.register(new ResourceLocation(SnowyRoofs.MOD_ID, "block/steep_drip_anchor"));
+        event.register(new ResourceLocation(SnowyRoofs.MOD_ID, "block/stone_snow_overlay_anchor"));
     }
 
     @SubscribeEvent
@@ -70,7 +71,7 @@ public final class ClientSnowRenderer {
             ResourceLocation key = entry.getKey();
             if (RoofIds.matches(key.getNamespace(), key.getPath())
                     && !key.getPath().endsWith("inventory")) {
-                entry.setValue(new SnowyRoofModel(entry.getValue(), key.getPath().contains("attic_roof"), key.getPath().contains("steep_roof"), key.getPath().contains("top_roof")));
+                entry.setValue(new SnowyRoofModel(entry.getValue(), key.getPath().contains("attic_roof"), key.getPath().contains("steep_roof"), key.getPath().contains("top_roof"), RoofIds.isStoneZoneRoof(key.getNamespace(), key.getPath())));
             }
         }
     }
@@ -79,11 +80,13 @@ public final class ClientSnowRenderer {
         private final boolean attic;
         private final boolean steep;
         private final boolean topRoof;
-        SnowyRoofModel(BakedModel original, boolean attic, boolean steep, boolean topRoof) {
+        private final boolean stoneZone;
+        SnowyRoofModel(BakedModel original, boolean attic, boolean steep, boolean topRoof, boolean stoneZone) {
             super(original);
             this.attic = attic;
             this.steep = steep;
             this.topRoof = topRoof;
+            this.stoneZone = stoneZone;
         }
 
         @Override
@@ -157,9 +160,17 @@ public final class ClientSnowRenderer {
                         // Keep the transparent glazing fully intact: only an upper fringe.
                         result.add(quad);
 
-                    } else if (isSnowSurface(quad)) {
+                    } else if (!stoneZone && isSnowSurface(quad)) {
                         result.add(snowTop(quad, stage, variant));
                     } else result.add(quad);
+                }
+            }
+            if (cutout && stoneZone) {
+                // Use a cutout snow mask above the actual generated stone model,
+                // preserving its own texture and connecting pattern between snow patches.
+                for (BakedQuad quad : super.getQuads(state, side, random, data, null)) {
+                    if (isSnowSurface(quad) && !isGlass(quad))
+                        result.add(stoneSnowOverlay(quad, stage, variant));
                 }
             }
             if (cutout && !attic && (steep || topRoof)) {
@@ -356,6 +367,17 @@ public final class ClientSnowRenderer {
             return remap(quad, sprite(material + "_snow_" + stage + "_v" + variant), false);
         }
 
+        private static BakedQuad stoneSnowOverlay(BakedQuad quad, int stage, int variant) {
+            TextureAtlasSprite snow = sprite("stone_snow_overlay_" + stage + "_v" + variant);
+            BakedQuad mapped = remap(quad, snow, false);
+            int[] vertices = mapped.getVertices().clone();
+            for (int n=0;n<4;n++) {
+                int at=n*8+1;
+                vertices[at]=Float.floatToRawIntBits(Float.intBitsToFloat(vertices[at]) + 0.0025f);
+            }
+            return new BakedQuad(vertices, -1, quad.getDirection(), snow, quad.isShade());
+        }
+
         private static float highestY(BakedQuad quad) {
             int[] vertices = quad.getVertices();
             float top = -Float.MAX_VALUE;
@@ -453,3 +475,4 @@ public final class ClientSnowRenderer {
         }
     }
 }
+

@@ -3,7 +3,7 @@ loaderVersion="[47,)"
 license="All Rights Reserved"
 [[mods]]
 modId="daldonssnowyroofs"
-version="2.1.8"
+version="2.1.9"
 displayName="Macaws Snowy Roofs"
 authors="Daldon"
 description='''Natural snow accumulation, icy trim and manual snow placement on Macaw's Roofs.'''
@@ -23,5 +23,13 @@ side="BOTH"
 modId="mcwroofs"
 mandatory=true
 versionRange="[2.3.0,)"
+ordering="AFTER"
+side="BOTH"
+
+
+[[dependencies.daldonssnowyroofs]]
+modId="stonezone"
+mandatory=false
+versionRange="[0,)"
 ordering="AFTER"
 side="BOTH"

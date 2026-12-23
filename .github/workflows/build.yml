@@ -3,6 +3,8 @@ on:
   workflow_dispatch:
   push:
     branches: [main, master]
+permissions:
+  contents: write
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -15,10 +17,42 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.8'
+      - name: Test roof ID recognition
+        run: |
+          mkdir -p /tmp/roof-id-test
+          javac --release 17 -d /tmp/roof-id-test src/main/java/com/daldon/snowyroofs/RoofIds.java src/test/java/com/daldon/snowyroofs/RoofIdsTest.java
+          java -cp /tmp/roof-id-test com.daldon.snowyroofs.RoofIdsTest
       - name: Build
         run: gradle build --stacktrace
+      - name: Verify packaged JAR
+        run: |
+          python - <<'PY'
+          from zipfile import ZipFile
+          from pathlib import Path
+          jar = next(Path('build/libs').glob('*.jar'))
+          with ZipFile(jar) as z:
+              assert z.testzip() is None
+              n=z.namelist()
+              assert 'version="2.1.9"' in z.read('META-INF/mods.toml').decode()
+              assert 'com/daldon/snowyroofs/RoofIds.class' in n
+              assert 'com/daldon/snowyroofs/ClientSnowRenderer.class' in n
+              assert 'assets/daldonssnowyroofs/models/block/stone_snow_overlay_anchor.json' in n
+              for stage in range(1,9):
+                  for variant in range(6):
+                      assert f'assets/daldonssnowyroofs/textures/block/stone_snow_overlay_{stage}_v{variant}.png' in n
+          print(f'Verified {jar}: {jar.stat().st_size} bytes')
+          PY
       - uses: actions/upload-artifact@v4
-        if: success()
+        id: jar_artifact
+        continue-on-error: true
         with:
           name: snowy-roofs-jar
           path: build/libs/*.jar
+          if-no-files-found: error
+      - name: Save verified JAR to draft release if artifact upload fails
+        if: steps.jar_artifact.outcome == 'failure'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="snowy-roofs-build-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          gh release create "$tag" build/libs/*.jar --draft --target "$GITHUB_SHA" --title "Macaw's Snowy Roofs 2.1.9 test build" --notes "Verified Forge JAR. Draft fallback because Actions artifact upload failed; not an in-game-tested release."

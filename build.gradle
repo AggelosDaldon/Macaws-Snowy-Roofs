@@ -4,7 +4,7 @@ plugins {
     id 'maven-publish'
     id 'net.minecraftforge.gradle' version '[6.0,6.2)'
 }
-version = '2.1.8'
+version = '2.1.9'
 group = 'com.daldon.snowyroofs'
 base { archivesName = 'daldons-snowy-roofs' }
 java.toolchain.languageVersion = JavaLanguageVersion.of(17)
@@ -88,6 +88,30 @@ tasks.register('generateSnowTextures') {
                     javax.imageio.ImageIO.write(image, 'png',
                         new File(directory, name + '_snow_' + stage + '_v' + variant + '.png'))
                 }
+            }
+        }
+
+        // Stone Zone: transparent cutout masks let the stone roof remain visible
+        // until snow fully accumulates. Each variant uses stable progressive coverage.
+        for (int variant = 0; variant < 6; variant++) {
+            for (int stage = 1; stage <= 8; stage++) {
+                def image = new java.awt.image.BufferedImage(16, 16, java.awt.image.BufferedImage.TYPE_INT_ARGB)
+                for (int y = 0; y < 16; y++) {
+                    for (int x = 0; x < 16; x++) {
+                        int patch = Math.floorMod(x.intdiv(3)*43 + y.intdiv(3)*71 + variant*19, 100)
+                        int grain = Math.floorMod(x*11 + y*17 + variant*23, 100)
+                        int threshold = (patch*3 + grain).intdiv(4)
+                        if (stage < 8 && threshold >= stage*13) continue
+                        int shade = grain < 18 ? -17 : (grain < 40 ? -7 : 0)
+                        boolean ice = stage>=4 && grain<8
+                        int r = ice ? 208 : 248+shade
+                        int g = ice ? 232 : 250+shade
+                        int b = 254+shade.intdiv(2)
+                        image.setRGB(x, y, (255 << 24) | (r << 16) | (g << 8) | b)
+                    }
+                }
+                javax.imageio.ImageIO.write(image, 'png',
+                    new File(directory, 'stone_snow_overlay_' + stage + '_v' + variant + '.png'))
             }
         }
 
@@ -195,3 +219,6 @@ tasks.register('generateSnowTextures') {
     }
 }
 tasks.named('processResources') { dependsOn('generateSnowTextures') }
+
+
+jar.finalizedBy('reobfJar')
